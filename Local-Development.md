@@ -1,5 +1,3 @@
-# Contributing
-
 ## Building
 
 You will need an installation of Docker and `make` to build Hera and its dependencies.
