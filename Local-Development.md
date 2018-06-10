@@ -1,19 +1,22 @@
-## Building
+# Building
 
 You will need an installation of Docker and `make` to build Hera and its dependencies.
 
-### Build Everything
+The [Makefile](https://github.com/aschaper/hera/blob/master/Makefile) defines several commands that you can run for building and testing.
 
-Running `make build` (or just `make`) in the root of the hera directory will do the following:
+## Build Process
 
-* Build and start a golang build container
-* Build the Hera golang binary within the build container
-* Copy the resulting binary into `/dist`
-* Build the Hera image
+The entire build process can be executed by running `make build` (or just `make`) and does the following:
+
+1. Builds a golang image with the necessary go environment and dependencies for compiling and testing
+2. Runs a temporary container (a.k.a: "build container") based on the golang image and compiles the go binary within the container
+3. Places the result binary into a `dist` directory at the root of the project
+4. Builds a new Hera image with the new binary included
+5. Tags the Hera image with version defined in the `VERSION` file at the root of the project
 
 You should see output similar to the following:
 
-```bash
+```
 $ make build
 
 docker build -t hera-build -f build.Dockerfile .
@@ -34,26 +37,43 @@ Successfully built 72a1c6851f1e
 Successfully tagged hera:0.1.0
 ```
 
-### Build the Go Executable
+## Testing
 
-To build just the go executable, run `make buildgo`.
+Prerequisites:
+  * A prior build via `make`
 
-### Build the Hera Image
+Run `make test` to run the unit tests in a build container.
 
-To build just the Hera image, run `make buildimage`.
+```
+$ make test
 
-### Build and Run
+docker run --rm -it hera-build go test -v
+=== RUN   TestVerifyCertificate
+--- PASS: TestVerifyCertificate (0.00s)
+=== RUN   TestVerifyLabels
+--- PASS: TestVerifyLabels (0.00s)
+=== RUN   TestPrepareService
+--- PASS: TestPrepareService (0.00s)
+=== RUN   TestGenerateConfigFile
+--- PASS: TestGenerateConfigFile (0.00s)
+=== RUN   TestGenerateRunFile
+--- PASS: TestGenerateRunFile (0.00s)
+PASS
+ok  	_/hera	0.007s
+```
 
-Build everything and start a Hera container with one command: `make dev`
+## Running Hera
 
-## Run Hera
+Prerequisites:
+  * A Docker network named `hera` (see [Create a Network](https://github.com/aschaper/hera#create-a-network))
+  * A valid Cloudflare certificate located in the `.cloudflare` directory at the root of the project (see [Obtain a Certificate](https://github.com/aschaper/hera#obtain-a-certificate))
 
-After a successful build, start a Hera container by running `make run`. You will most likely run into the following error:
+Run `make run` to start a Hera container with preconfigured mounted volumes and a network.
 
-```bash
+```
 $ make run
 
-docker run --rm --name=hera --network=hera -v /var/run/docker.sock:/var/run/docker.sock -v /Users/andrew/development/hera/.cloudflared:/root/.cloudflared hera
+docker run --rm --name=hera --network=hera -v /var/run/docker.sock:/var/run/docker.sock -v /Users/username/development/hera/.cloudflared:/root/.cloudflared hera:`cat VERSION`
 [s6-init] making user provided files available at /var/run/s6/etc...exited 0.
 [s6-init] ensuring user provided files have correct perms...exited 0.
 [fix-attrs.d] applying ownership & permissions fixes...
@@ -65,33 +85,22 @@ docker run --rm --name=hera --network=hera -v /var/run/docker.sock:/var/run/dock
 [cont-init.d] 01-setup-logs: exited 0.
 [cont-init.d] done.
 [services.d] starting services
-
-Hera v0.1.0
-
- Hera is unable to run without a cloudflare certificate. To fix this issue:
-
- 1. Ensure this container has a volume mapped to `/root/.cloudflared`
- 2. Obtain a certificate by visiting https://www.cloudflare.com/a/warp
- 3. Rename the certificate to `cert.pem` and move it to the volume
-
- See https://github.com/aschaper/hera#obtain-a-certificate for more info.
-
- Hera is now watching for a `cert.pem` file and will resume operation when a certificate is found.
+[services.d] done.
+[INFO] Hera v0.1.1 has started
+[INFO] Hera is listening
 ```
 
-You will need to obtain a Cloudflare certificate before any tunnels can be created.
+## Create a Tunnel
 
-* Follow the steps here: https://github.com/aschaper/hera#obtain-a-certificate
-* Move the `cert.pem` file into a `.cloudflared` directory located at the top-level of the project
+Prerequisites:
+  * A Docker network named `hera` (see [Create a Network](https://github.com/aschaper/hera#create-a-network))
+  * A valid Cloudflare certificate located in the `.cloudflare` directory at the root of the project (see [Obtain a Certificate](https://github.com/aschaper/hera#obtain-a-certificate))
+  * A supplied `HOSTNAME` environment variable with which the root domain matches the domain configured in your certificate (i.e.: matches `*.domain.com`)
 
-### Start a tunnel
+Run `HOSTNAME=a.host.com make tunnel` to quickly create a tunnel for testing purposes. This runs a minimal nginx container with preconfigured labels and a network.
 
-A simple nginx container can be used to start and stop tunnels:
+```
+$ HOSTNAME=my.domain.com make tunnel
 
-```bash
-docker run \
-  --network=hera \
-  --label hera.address=my.domain.com \
-  --label hera.port=80 \
-  nginx
+docker run --rm --label hera.hostname=my.domain.com --label hera.port=80 --network=hera nginx
 ```
