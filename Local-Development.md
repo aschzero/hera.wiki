@@ -6,74 +6,51 @@ The [Makefile](https://github.com/aschaper/hera/blob/master/Makefile) defines se
 
 ## Build Process
 
-The entire build process can be executed by running `make build` (or just `make`) and does the following:
+Run `make build` (or just `make`) to build a new image with a new Hera binary. `make build` uses the [Dockerfile](https://github.com/aschzero/hera/blob/master/Dockerfile) to first make the binary and then the final image as a  multi-stage build.
 
-1. Builds a golang image with the necessary go environment and dependencies for compiling and testing
-2. Runs a temporary container (a.k.a: "build container") based on the golang image and compiles the go binary within the container
-3. Places the result binary into a `dist` directory at the root of the project
-4. Builds a new Hera image with the new binary included
-5. Tags the Hera image with version defined in the `VERSION` file at the root of the project
-
-You should see output similar to the following:
+ You should see output similar to the following:
 
 ```
 $ make build
 
-docker build -t hera-build -f build.Dockerfile .
-Sending build context to Docker daemon  8.105MB
-Step 1/7 : FROM golang:1.10.2-alpine3.7
- ---> 05fe62871090
-Step 2/7 : RUN apk update && apk add git
-
-... # truncated
-
-Step 8/9 : COPY dist/hera /usr/bin/hera
+docker build -t hera .
+Sending build context to Docker daemon  796.2kB
+Step 1/14 : FROM golang:latest AS builder
  ---> Using cache
- ---> ff76cb7508fc
-Step 9/9 : ENTRYPOINT ["/init"]
+ ---> e1df516eb7cf
+Step 2/14 : WORKDIR /hera
  ---> Using cache
- ---> 72a1c6851f1e
-Successfully built 72a1c6851f1e
-Successfully tagged hera:0.1.0
+ ---> 9d96328e5d3b
+Step 3/14 : COPY ./hera ./
+ ---> Using cache
+ ---> 573b822b1d8b
+Step 4/14 : RUN GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /dist/hera
+...
+Step 14/14 : ENTRYPOINT ["/init"]
+ ---> Using cache
+ ---> 03f8df58ed25
+Successfully built 03f8df58ed25
+Successfully tagged hera:latest
 ```
 
-## Testing
+## Running
 
-Prerequisites:
-  * A prior build via `make`
+After a successful build, use the `make run` command to start a container based on the new image.
 
-Run `make test` to run the unit tests in a build container.
+Note: the `make run` command expects a Docker network as well as a `/certs` folder at the root of the project directory containing your `.pem` files.
+
+Create a new network if it doesn't exist already:
 
 ```
-$ make test
-
-docker run --rm -it hera-build go test -v
-=== RUN   TestVerifyCertificate
---- PASS: TestVerifyCertificate (0.00s)
-=== RUN   TestVerifyLabels
---- PASS: TestVerifyLabels (0.00s)
-=== RUN   TestPrepareService
---- PASS: TestPrepareService (0.00s)
-=== RUN   TestGenerateConfigFile
---- PASS: TestGenerateConfigFile (0.00s)
-=== RUN   TestGenerateRunFile
---- PASS: TestGenerateRunFile (0.00s)
-PASS
-ok  	_/hera	0.007s
+$ docker create network hera
 ```
 
-## Running Hera
-
-Prerequisites:
-  * A Docker network named `hera` (see [Create a Network](https://github.com/aschaper/hera#create-a-network))
-  * A valid Cloudflare certificate located in the `.cloudflare` directory at the root of the project (see [Obtain a Certificate](https://github.com/aschaper/hera#obtain-a-certificate))
-
-Run `make run` to start a Hera container with preconfigured mounted volumes and a network.
+Run the container:
 
 ```
 $ make run
 
-docker run --rm --name=hera --network=hera -v /var/run/docker.sock:/var/run/docker.sock -v /Users/username/development/hera/.cloudflared:/root/.cloudflared hera:`cat VERSION`
+docker run --rm --name=hera --network=hera -v /var/run/docker.sock:/var/run/docker.sock -v /Users/andrew/development/hera/certs:/certs hera
 [s6-init] making user provided files available at /var/run/s6/etc...exited 0.
 [s6-init] ensuring user provided files have correct perms...exited 0.
 [fix-attrs.d] applying ownership & permissions fixes...
@@ -83,24 +60,42 @@ docker run --rm --name=hera --network=hera -v /var/run/docker.sock:/var/run/dock
 [cont-init.d] executing container initialization scripts...
 [cont-init.d] 01-setup-logs: executing...
 [cont-init.d] 01-setup-logs: exited 0.
+[cont-init.d] 02-symlink-certs: executing...
+[cont-init.d] 02-symlink-certs: exited 0.
 [cont-init.d] done.
 [services.d] starting services
 [services.d] done.
-[INFO] Hera v0.1.1 has started
+[INFO] Hera v0.2.4 has started
+[INFO] Found certificate: mysite.com.pem
 [INFO] Hera is listening
 ```
 
-## Create a Tunnel
+## Creating Tunnels
 
-Prerequisites:
-  * A Docker network named `hera` (see [Create a Network](https://github.com/aschaper/hera#create-a-network))
-  * A valid Cloudflare certificate located in the `.cloudflare` directory at the root of the project (see [Obtain a Certificate](https://github.com/aschaper/hera#obtain-a-certificate))
-  * A supplied `HOSTNAME` environment variable with which the root domain matches the domain configured in your certificate (i.e.: matches `*.domain.com`)
-
-Run `HOSTNAME=a.host.com make tunnel` to quickly create a tunnel for testing purposes. This runs a minimal nginx container with preconfigured labels and a network.
+You can easily create new tunnels with `make tunnel`. This will start a new `nginx` container with the required Hera configuration. Specify the tunnel's hostname using a `HOSTNAME` environment variable. Example:
 
 ```
-$ HOSTNAME=my.domain.com make tunnel
+$ HOSTNAME=mysite.com make tunnel
 
-docker run --rm --label hera.hostname=my.domain.com --label hera.port=80 --network=hera nginx
+docker run --rm --label hera.hostname=mysite.com --label hera.port=80 --network=hera nginx
+```
+
+## Testing
+
+Run `make test` to run the unit tests. `make test` uses the first stage of the Dockerfile to create a "builder" image and then runs the tests in a temporary container.
+
+```
+$ make test
+
+docker build --target builder -t hera-builder .
+Sending build context to Docker daemon  796.2kB
+Step 1/5 : FROM golang:latest AS builder
+ ---> d0e7a411e3da
+...
+Successfully built 973961923ea3
+Successfully tagged hera-builder:latest
+docker run --rm -v /Users/andrew/development/hera/hera:/hera -w /hera hera-builder go test -v
+...
+PASS
+ok  	_/hera	0.013s
 ```
